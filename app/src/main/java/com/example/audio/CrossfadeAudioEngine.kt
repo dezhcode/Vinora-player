@@ -5,7 +5,9 @@ import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.FlagSet
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -15,6 +17,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.ShuffleOrder
+import com.example.audio.dj.DjBus
+import com.example.audio.dj.DjSession
+import com.example.audio.dj.DjState
+import com.example.audio.dj.LocalAudioAnalyzer
+import com.example.audio.dj.MixPlanner
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -65,6 +73,106 @@ class CrossfadeAudioEngine(
     private val deckAListener = DeckListener(deckA)
     private val deckBListener = DeckListener(deckB)
 
+    private val analyzer = LocalAudioAnalyzer(context.applicationContext)
+    private var dj: DjSession? = null
+    val inDjMode: Boolean get() = dj != null
+
+    fun startDj(): Boolean {
+        val deck = activeDeck
+        val idx = deck.currentMediaItemIndex
+        if (deck.mediaItemCount < 2 || idx !in 0 until deck.mediaItemCount) return false
+        cancelCrossfadeAndRestoreActive()
+        val set = DjSession(List(deck.mediaItemCount, deck::getMediaItemAt), serviceScope, analyzer)
+        dj = set
+        set.begin(idx, deck.currentPosition, 1f)
+        startMonitorIfNeeded()
+        return true
+    }
+
+    fun stopDj() {
+        if (!inDjMode) return
+        activeDeck.pause()
+        cancelCrossfadeAndRestoreActive()
+    }
+
+    fun requestDjNext(): Boolean {
+        val set = dj ?: return false
+        if (!isCrossfading) {
+            set.skip = true
+            set.transition = null
+        } else {
+            // A second tap completes the existing blend smoothly, without opening a third deck.
+            val elapsed = (activeDeck.currentPosition - set.fadePosition).coerceAtLeast(0)
+            val fraction = (elapsed.toDouble() / activeFadeDurationMs).coerceIn(0.0, 1.0)
+            if (activeFadeDurationMs - elapsed > 600) {
+                activeFadeDurationMs = (600 / (1 - fraction)).toLong()
+                set.fadePosition = activeDeck.currentPosition - (fraction * activeFadeDurationMs).toLong()
+            }
+        }
+        if (!activeDeck.playWhenReady) activeDeck.play()
+        tickCrossfadeEngine()
+        return true
+    }
+
+    private fun tickDj(set: DjSession, position: Long, duration: Long) {
+        val remaining = duration - position
+        if (isCrossfading) {
+            val progress = djProgress(set)
+            val plan = set.transition
+            if (plan != null && plan.matched && position >= set.nextCorrectionMs && standbyDeck.isPlaying) {
+                val cue = set.next?.profile?.cueMs ?: 0L
+                val delta = (position - plan.startMs) * plan.rate - (standbyDeck.currentPosition - cue)
+                val rate = MixPlanner.correctedRate(plan.rate, delta)
+                if (abs(standbyDeck.playbackParameters.speed - rate) >= 0.002f) {
+                    standbyDeck.playbackParameters = PlaybackParameters(rate, 1f)
+                }
+                set.nextCorrectionMs = position + 600
+            }
+            applyCurrentFadeGains(progress)
+            DjBus.blend(progress)
+            if (progress >= 1f || remaining <= 90L) finishCrossfade()
+            return
+        }
+
+        if (set.restoreRate != 1f && !set.skip) {
+            val rate = MixPlanner.relaxedRate(set.restoreRate, position - set.restorePosition)
+            if (abs(activeDeck.playbackParameters.speed - rate) > 0.002f || rate == 1f) {
+                activeDeck.playbackParameters = PlaybackParameters(rate, 1f)
+            }
+            if (rate == 1f) set.restoreRate = 1f
+        }
+
+        // If Next is tapped early, or the current track is very short, don't wait for the shortlist.
+        if (set.pending && !set.skip && remaining > 11_000L) return
+        val next = set.next ?: return
+        if (preparedNextIndex != next.index) {
+            set.lock()
+            prepareStandby(next.index, next.profile.cueMs)
+            return
+        }
+        if (standbyDeck.playbackState != Player.STATE_READY) return
+
+        val plan = set.transition ?: MixPlanner.transition(
+            from = set.outgoing,
+            to = next.profile.copy(durationMs = standbyDeck.duration.takeIf { it > 0 } ?: next.profile.durationMs),
+            position = position,
+            duration = duration,
+            entry = set.entryMs,
+            skip = set.skip,
+            speed = if (set.skip) activeDeck.playbackParameters.speed else 1f,
+        ).also {
+            set.transition = it
+            standbyDeck.playbackParameters = PlaybackParameters(it.rate, 1f)
+        }
+        if (position >= plan.startMs) {
+            set.onBlend(next.index, position)
+            startCrossfade(plan.overlapMs, remaining)
+        }
+    }
+
+    private fun djProgress(set: DjSession): Float =
+        ((activeDeck.currentPosition - set.fadePosition).toFloat() / activeFadeDurationMs).coerceIn(0f, 1f)
+
     init {
         deckA.addListener(deckAListener)
         deckB.addListener(deckBListener)
@@ -90,12 +198,15 @@ class CrossfadeAudioEngine(
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
+                    // AudioTrack can ramp tempo without draining and restarting Sonic for each step.
+                    .setEnableAudioTrackPlaybackParams(true)
                     .setAudioProcessors(arrayOf(processor))
                     .build()
             }
         }
         return ExoPlayer.Builder(context, renderersFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
             .build()
     }
@@ -103,7 +214,7 @@ class CrossfadeAudioEngine(
     fun setCrossfadeEnabled(enabled: Boolean) {
         if (crossfadeEnabled == enabled) return
         crossfadeEnabled = enabled
-        if (!enabled) {
+        if (!enabled && !inDjMode) {
             cancelCrossfadeAndRestoreActive()
         } else {
             startMonitorIfNeeded()
@@ -126,6 +237,17 @@ class CrossfadeAudioEngine(
     }
 
     fun cancelCrossfadeAndRestoreActive() {
+        dj?.let {
+            it.close()
+            dj = null
+            activeDeck.playbackParameters = PlaybackParameters.DEFAULT
+        }
+        resetStandby()
+    }
+
+    private fun resetStandby() {
+        activeSpectrum.bassTransfer.cut = 0f
+        standbySpectrum.bassTransfer.cut = 0f
         val wasFading = isCrossfading
         isCrossfading = false
         preparedNextIndex = C.INDEX_UNSET
@@ -139,6 +261,7 @@ class CrossfadeAudioEngine(
             standbyDeck.stop()
             standbyDeck.clearMediaItems()
             standbyDeck.volume = userVolume
+            standbyDeck.playbackParameters = PlaybackParameters.DEFAULT
         }
         activeDeck.volume = userVolume
         if (wasFading) {
@@ -148,17 +271,8 @@ class CrossfadeAudioEngine(
     }
 
     fun invalidateStandbyOnQueueOrModeChange() {
-        if (isCrossfading) {
+        if (inDjMode || isCrossfading || preparedNextIndex != C.INDEX_UNSET || failedNextIndex != C.INDEX_UNSET) {
             cancelCrossfadeAndRestoreActive()
-        } else if (preparedNextIndex != C.INDEX_UNSET || failedNextIndex != C.INDEX_UNSET) {
-            preparedNextIndex = C.INDEX_UNSET
-            failedNextIndex = C.INDEX_UNSET
-            runCatching {
-                standbyDeck.playWhenReady = false
-                standbyDeck.stop()
-                standbyDeck.clearMediaItems()
-                standbyDeck.volume = userVolume
-            }
         }
     }
 
@@ -167,13 +281,19 @@ class CrossfadeAudioEngine(
         monitorJob = serviceScope.launch {
             while (isActive) {
                 tickCrossfadeEngine()
-                delay(if (isCrossfading) 25L else 90L)
+                val start = dj?.transition?.startMs
+                delay(when {
+                    !activeDeck.isPlaying -> 100L
+                    isCrossfading -> 20L
+                    start != null && start - activeDeck.currentPosition < 350 -> 8L
+                    else -> 80L
+                })
             }
         }
     }
 
     private fun tickCrossfadeEngine() {
-        if (!crossfadeEnabled) {
+        if (!crossfadeEnabled && !inDjMode) {
             if (isCrossfading || preparedNextIndex != C.INDEX_UNSET) {
                 cancelCrossfadeAndRestoreActive()
             }
@@ -185,9 +305,13 @@ class CrossfadeAudioEngine(
             return
         }
 
-        val duration = active.duration
+        val duration = active.duration.takeIf { it > 0 } ?: dj?.let { set ->
+            set.outgoing.durationMs.takeIf { it > 0 }
+                ?: active.currentMediaItem?.mediaMetadata?.extras?.getLong(DjSession.DURATION_KEY)
+        } ?: return
         val position = active.currentPosition
         if (duration <= 0L || position < 0L) return
+        dj?.let { return tickDj(it, position, duration) }
 
         if (isCrossfading) {
             val elapsed = (SystemClock.elapsedRealtime() - fadeStartElapsedMs).coerceAtLeast(0L)
@@ -231,7 +355,7 @@ class CrossfadeAudioEngine(
         }
     }
 
-    private fun prepareStandby(nextIdx: Int) {
+    private fun prepareStandby(nextIdx: Int, cueMs: Long = 0L) {
         val active = activeDeck
         val count = active.mediaItemCount
         if (nextIdx !in 0 until count) return
@@ -246,10 +370,13 @@ class CrossfadeAudioEngine(
         }
 
         preparedNextIndex = nextIdx
+        standbySpectrum.bassTransfer.cut = if (inDjMode) 0.78f else 0f
         standbySpectrum.publishToSpectrumBus = false
         standbyDeck.playWhenReady = false
         standbyDeck.volume = 0f
-        standbyDeck.setMediaItems(items, nextIdx, 0L)
+        // A single deck owns audio focus during the overlap. Two focus requests can pause each other.
+        standbyDeck.setAudioAttributes(active.audioAttributes, false)
+        standbyDeck.setMediaItems(items, nextIdx, cueMs)
         if (shuffleOrderIndices != null) {
             standbyDeck.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(shuffleOrderIndices, 0L))
         }
@@ -269,7 +396,7 @@ class CrossfadeAudioEngine(
     }
 
     private fun applyCurrentFadeGains(explicitProgress: Float? = null) {
-        val progress = explicitProgress ?: run {
+        val progress = explicitProgress ?: dj?.let(::djProgress) ?: run {
             val elapsed = (SystemClock.elapsedRealtime() - fadeStartElapsedMs).coerceAtLeast(0L)
             (elapsed.toFloat() / activeFadeDurationMs.toFloat()).coerceIn(0f, 1f)
         }
@@ -279,6 +406,14 @@ class CrossfadeAudioEngine(
             outgoingPeak = activeSpectrum.peakAmplitude.takeIf { it > 0.01f } ?: 0.85f,
             incomingPeak = standbySpectrum.peakAmplitude.takeIf { it > 0.01f } ?: 0.85f,
         )
+        if (inDjMode) {
+            val ramp = ((progress - 0.28f) / 0.44f).coerceIn(0f, 1f)
+            val transfer = ramp * ramp * (3f - 2f * ramp)
+            activeSpectrum.bassTransfer.cut = 0.78f * transfer
+            standbySpectrum.bassTransfer.cut = 0.78f * (1f - transfer)
+            activeSpectrum.publishToSpectrumBus = progress < 0.5f
+            standbySpectrum.publishToSpectrumBus = progress >= 0.5f
+        }
         activeDeck.volume = gains.outgoingVolume
         standbyDeck.volume = gains.incomingVolume
     }
@@ -291,6 +426,8 @@ class CrossfadeAudioEngine(
 
         val outgoing = activeDeck
         val incoming = standbyDeck
+        activeSpectrum.bassTransfer.cut = 0f
+        standbySpectrum.bassTransfer.cut = 0f
         val oldPosInfo = Player.PositionInfo(
             null,
             outgoing.currentMediaItemIndex,
@@ -316,9 +453,11 @@ class CrossfadeAudioEngine(
             outgoing.stop()
             outgoing.clearMediaItems()
             outgoing.volume = userVolume
+            outgoing.playbackParameters = PlaybackParameters.DEFAULT
 
             activeDeck = incoming
             standbyDeck = outgoing
+            activeDeck.setAudioAttributes(activeDeck.audioAttributes, true)
             val oldActiveSpec = activeSpectrum
             activeSpectrum = standbySpectrum
             standbySpectrum = oldActiveSpec
@@ -328,6 +467,7 @@ class CrossfadeAudioEngine(
             suppressDeckTransitionCallback = false
         }
 
+        dj?.begin(activeDeck.currentMediaItemIndex, activeDeck.currentPosition, activeDeck.playbackParameters.speed)
         val newPosInfo = Player.PositionInfo(
             null,
             activeDeck.currentMediaItemIndex,
@@ -354,10 +494,23 @@ class CrossfadeAudioEngine(
             listener.onMediaMetadataChanged(activeDeck.mediaMetadata)
             listener.onPlaybackStateChanged(activeDeck.playbackState)
             listener.onIsPlayingChanged(activeDeck.isPlaying)
+            listener.onPlaybackParametersChanged(activeDeck.playbackParameters)
+            // MediaSession batches individual callbacks until onEvents, even on a synthetic swap.
+            listener.onEvents(activeDeck, Player.Events(FlagSet.Builder().addAll(
+                Player.EVENT_TIMELINE_CHANGED,
+                Player.EVENT_POSITION_DISCONTINUITY,
+                Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_MEDIA_METADATA_CHANGED,
+                Player.EVENT_PLAYBACK_STATE_CHANGED,
+                Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
+            ).build()))
         }
     }
 
     fun release() {
+        dj?.close()
+        dj = null
         monitorJob?.cancel()
         monitorJob = null
         AudioEqualizerController.release()
@@ -375,18 +528,19 @@ class CrossfadeAudioEngine(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (owner !== activeDeck) return
-            if (!isPlaying && isCrossfading) {
+            if (owner !== activeDeck || suppressDeckTransitionCallback) return
+            if (inDjMode && isCrossfading) {
+                // Progress is measured by the media clock, so a paused mix can resume in place.
+                standbyDeck.playWhenReady = isPlaying
+            } else if (!isPlaying && isCrossfading) {
                 cancelCrossfadeAndRestoreActive()
             }
-            if (!isPlaying && !isCrossfading) {
+            if (!isPlaying) {
                 SpectrumBus.decayToIdle()
-            } else if (isPlaying) {
+            } else {
                 startMonitorIfNeeded()
             }
-            if (!suppressDeckTransitionCallback) {
-                sessionListeners.forEach { it.onIsPlayingChanged(isPlaying) }
-            }
+            sessionListeners.forEach { it.onIsPlayingChanged(isPlaying) }
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -396,7 +550,7 @@ class CrossfadeAudioEngine(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (owner === standbyDeck) {
-                if (playbackState == Player.STATE_READY && crossfadeEnabled && !isCrossfading) {
+                if (playbackState == Player.STATE_READY && (crossfadeEnabled || inDjMode) && !isCrossfading) {
                     tickCrossfadeEngine()
                 }
                 return
@@ -416,7 +570,10 @@ class CrossfadeAudioEngine(
                 finishCrossfade()
                 return
             }
-            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && inDjMode) {
+                resetStandby()
+                dj?.begin(activeDeck.currentMediaItemIndex, activeDeck.currentPosition, activeDeck.playbackParameters.speed)
+            } else if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 invalidateStandbyOnQueueOrModeChange()
             }
             sessionListeners.forEach { it.onMediaItemTransition(mediaItem, reason) }
@@ -456,15 +613,29 @@ class CrossfadeAudioEngine(
             sessionListeners.forEach { it.onAvailableCommandsChanged(availableCommands) }
         }
 
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            if (owner !== activeDeck || suppressDeckTransitionCallback) return
+            sessionListeners.forEach { it.onPlaybackParametersChanged(playbackParameters) }
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             if (owner === standbyDeck) {
-                // Standby preparation failed: gracefully fall back to normal single-deck playback
-                failedNextIndex = preparedNextIndex
-                preparedNextIndex = C.INDEX_UNSET
-                cancelCrossfadeAndRestoreActive()
+                val failed = preparedNextIndex
+                resetStandby()
+                failedNextIndex = failed
+                dj?.let { set ->
+                    set.reject(failed)
+                    if (set.next == null) {
+                        set.close(failed = true)
+                        dj = null
+                        activeDeck.playbackParameters = PlaybackParameters.DEFAULT
+                    }
+                }
                 return
             }
+            val failedDj = inDjMode
             cancelCrossfadeAndRestoreActive()
+            if (failedDj) DjBus.publish(DjState(failed = true))
             sessionListeners.forEach { it.onPlayerError(error) }
         }
 

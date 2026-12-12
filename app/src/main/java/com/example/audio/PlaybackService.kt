@@ -75,6 +75,13 @@ class PlaybackService : MediaSessionService() {
                     val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                         .buildUpon()
                         .add(SessionCommand(CMD_SET_CROSSFADE, Bundle.EMPTY))
+                        .apply {
+                            if (controller.uid == applicationInfo.uid) {
+                                add(SessionCommand(CMD_DJ_START, Bundle.EMPTY))
+                                add(SessionCommand(CMD_DJ_NEXT, Bundle.EMPTY))
+                                add(SessionCommand(CMD_DJ_STOP, Bundle.EMPTY))
+                            }
+                        }
                         .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(sessionCommands)
@@ -87,6 +94,18 @@ class PlaybackService : MediaSessionService() {
                     customCommand: SessionCommand,
                     args: Bundle,
                 ): ListenableFuture<SessionResult> {
+                    if (controller.uid == applicationInfo.uid) {
+                        val handled = when (customCommand.customAction) {
+                            CMD_DJ_START -> engine.startDj()
+                            CMD_DJ_NEXT -> engine.requestDjNext()
+                            CMD_DJ_STOP -> { engine.stopDj(); true }
+                            else -> null
+                        }
+                        if (handled != null) {
+                            val result = if (handled) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_INVALID_STATE
+                            return Futures.immediateFuture(SessionResult(result))
+                        }
+                    }
                     if (customCommand.customAction == CMD_SET_CROSSFADE) {
                         val enabled = args.getBoolean(ARG_ENABLED, false)
                         engine.setCrossfadeEnabled(enabled)
@@ -121,6 +140,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        const val CMD_DJ_START = "com.example.audio.DJ_START"
+        const val CMD_DJ_NEXT = "com.example.audio.DJ_NEXT"
+        const val CMD_DJ_STOP = "com.example.audio.DJ_STOP"
         const val CMD_SET_CROSSFADE = "com.example.audio.CMD_SET_CROSSFADE"
         const val ARG_ENABLED = "enabled"
     }

@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import com.example.audio.dj.BassTransfer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +49,7 @@ class AudioSpectrumProcessor(
     @Volatile var publishToSpectrumBus: Boolean = true,
 ) : BaseAudioProcessor() {
 
+    internal val bassTransfer = BassTransfer()
     private val fftSize = 256
     private val ringBuffer = FloatArray(fftSize)
     private var ringIndex = 0
@@ -118,13 +120,15 @@ class AudioSpectrumProcessor(
             }
         }
 
-        // Pass audio samples through completely unmodified
+        // Bit-exact outside an Auto DJ bass handoff.
         val output = replaceOutputBuffer(remaining)
         output.put(inputBuffer)
         output.flip()
+        bassTransfer.process(output, inputAudioFormat.sampleRate, channelCount)
     }
 
     override fun onFlush() {
+        bassTransfer.reset()
         ringBuffer.fill(0f)
         ringIndex = 0
         peakAmplitude = 0f

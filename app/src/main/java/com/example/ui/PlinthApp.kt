@@ -51,6 +51,7 @@ import com.example.ui.components.PlinthBottomNav
 import com.example.ui.screens.AddToPlaylistDialog
 import com.example.ui.screens.CreatePlaylistDialog
 import com.example.ui.screens.EqualizerBottomSheet
+import com.example.ui.screens.DjScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
@@ -60,6 +61,7 @@ import com.example.ui.screens.SettingsBottomSheet
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPlinthColors
 import com.example.viewmodel.PlayerViewModel
+import com.example.viewmodel.djPool
 
 @Composable
 fun PlinthApp(
@@ -67,6 +69,7 @@ fun PlinthApp(
     onDarkModeResolved: (Boolean) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val dj by viewModel.djState.collectAsStateWithLifecycle()
     val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
 
     val palette = LocalPlinthColors.current
@@ -77,7 +80,7 @@ fun PlinthApp(
         onDarkModeResolved(palette.isDark)
     }
 
-    var selectedTab by remember { mutableStateOf(MainTab.EXPLORE) }
+    var selectedTab by rememberSaveable { mutableStateOf(if (dj.active) MainTab.DJ else MainTab.EXPLORE) }
     var isNowPlayingOpen by remember { mutableStateOf(false) }
     var openLibraryWithSearch by remember { mutableStateOf(false) }
 
@@ -279,6 +282,32 @@ fun PlinthApp(
                                         )
                                     }
 
+                                    MainTab.DJ -> {
+                                        val starting by viewModel.startingDj.collectAsStateWithLifecycle()
+                                        val canMix = remember(uiState.tracks) { uiState.tracks.djPool().size >= 2 }
+                                        val demos = remember(uiState.tracks) { uiState.tracks.all { it.isBuiltIn } }
+                                        val byId = remember(uiState.queue) { uiState.queue.associateBy { it.id } }
+                                        DjScreen(
+                                            state = dj,
+                                            starting = starting,
+                                            canMix = canMix,
+                                            demos = demos,
+                                            playing = uiState.isPlaying,
+                                            current = byId[dj.currentId],
+                                            incoming = byId[dj.incomingId],
+                                            spectrum = viewModel.spectrum,
+                                            blend = viewModel.djBlend,
+                                            preferences = uiState.preferences,
+                                            onPlayPause = {
+                                                ensureNotificationPermission()
+                                                viewModel.toggleDj()
+                                            },
+                                            onStop = viewModel::stopDj,
+                                            onNext = viewModel::nextDj,
+                                            onImport = ::triggerImportAudio,
+                                        )
+                                    }
+
                                     MainTab.LIBRARY -> {
                                         LibraryScreen(
                                             tracks = uiState.tracks,
@@ -316,7 +345,7 @@ fun PlinthApp(
 
                         // Floating Mini Player perched smoothly above Bottom Nav when a track is loaded/playing
                         val currentTrack = uiState.currentTrack
-                        val showMiniPlayer = currentTrack != null && (uiState.isPlaying || selectedTab != MainTab.EXPLORE)
+                        val showMiniPlayer = selectedTab != MainTab.DJ && currentTrack != null && (uiState.isPlaying || selectedTab != MainTab.EXPLORE)
                         androidx.compose.animation.AnimatedVisibility(
                             visible = showMiniPlayer,
                             enter = slideInVertically { it } + fadeIn(),
@@ -335,7 +364,7 @@ fun PlinthApp(
                                         ensureNotificationPermission()
                                         viewModel.togglePlayPause()
                                     },
-                                    onExpand = { isNowPlayingOpen = true },
+                                    onExpand = { if (dj.active) selectedTab = MainTab.DJ else isNowPlayingOpen = true },
                                     positionMsFlow = viewModel.positionMs,
                                     durationMs = uiState.durationMs,
                                 )
