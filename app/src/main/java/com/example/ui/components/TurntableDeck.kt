@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -14,7 +15,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -27,11 +28,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -48,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.audio.FeedbackEvent
 import com.example.audio.PlinthFeedback
@@ -60,14 +63,10 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/**
- * High-resolution rasterized Turntable Deck compositing studio-quality pre-rendered WebP layers
- * (`img_turntable_base_*`, `img_turntable_vinyl`, `img_turntable_tonearm`, `img_turntable_tonearm_shadow`)
- * with GPU-accelerated `graphicsLayer` rotation, groove-tracking tonearm kinematics, and tactile controls.
- */
+/** Keep the animated disc and arm independent of the stationary lighting and machined chassis. */
 @Composable
 fun TurntableDeck(
-    artworkUri: String?,
+    artwork: ImageBitmap?,
     isPlaying: Boolean,
     progressFraction: Float,
     volume: Float,
@@ -172,7 +171,7 @@ fun TurntableDeck(
         label = "rightKnobScale",
     )
 
-    val highQualityBlur = !batterySaverMode && graphicsQuality != GraphicsQuality.LOW
+    val detailed = !batterySaverMode && graphicsQuality != GraphicsQuality.LOW
 
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
@@ -186,15 +185,6 @@ fun TurntableDeck(
         val vinylTopLeftX = sideDp * TurntableGeometrySpec.PLATTER_CX - vinylBoxDp / 2f
         val vinylTopLeftY = sideDp * TurntableGeometrySpec.PLATTER_CY - vinylBoxDp / 2f
         val labelDiaDp = sideDp * TurntableGeometrySpec.LABEL_TO_DECK_RATIO
-
-        val tonearmScaleToDeck = TurntableGeometrySpec.EFFECTIVE_LENGTH_RATIO /
-            TurntableGeometrySpec.TONEARM_SRC_EFF_LEN_PX
-        val tonearmW = sideDp * (TurntableGeometrySpec.TONEARM_IMG_WIDTH * tonearmScaleToDeck)
-        val tonearmH = sideDp * (TurntableGeometrySpec.TONEARM_IMG_HEIGHT * tonearmScaleToDeck)
-        val tonearmLeftX = sideDp * TurntableGeometrySpec.PIVOT_CX -
-            tonearmW * TurntableGeometrySpec.TONEARM_PIVOT_NORM_X
-        val tonearmTopY = sideDp * TurntableGeometrySpec.PIVOT_CY -
-            tonearmH * TurntableGeometrySpec.TONEARM_PIVOT_NORM_Y
 
         val leftKnobTapSize = maxOf(48.dp, sideDp * (TurntableGeometrySpec.LEFT_KNOB_R * 2.2f))
         val rightKnobTapSize = maxOf(48.dp, sideDp * (TurntableGeometrySpec.RIGHT_KNOB_R * 2.2f))
@@ -256,105 +246,57 @@ fun TurntableDeck(
                     )
                 },
         ) {
-            // 1. Studio soft ambient & cast chassis shadow behind the plinth
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawChassisStudioShadow(palette = palette, highQualityBlur = highQualityBlur)
+            Canvas(Modifier.fillMaxSize().graphicsLayer()) { drawRecordBase(palette, detailed) }
+            Canvas(Modifier.fillMaxSize()) {
+                drawRecordDials(palette, latestVolume, isPlaying, leftKnobScale, rightKnobScale)
             }
 
-            // 2. High-res Photorealistic Plinth Chassis Image (Light / Dark Titanium)
-            Image(
-                painter = painterResource(
-                    id = if (palette.isDark) R.drawable.img_turntable_base_dark else R.drawable.img_turntable_base_light,
-                ),
-                contentDescription = null,
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            // Subtle tactile press dimming & scale ring feedback over Left & Right dials
-            if (leftKnobPressed || rightKnobPressed) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val side = size.minDimension
-                    if (leftKnobPressed) {
-                        val c = Offset(side * TurntableGeometrySpec.LEFT_KNOB_CX, side * TurntableGeometrySpec.LEFT_KNOB_CY)
-                        val r = side * TurntableGeometrySpec.LEFT_KNOB_R * leftKnobScale
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color.Black.copy(alpha = 0.16f), Color.Transparent),
-                                center = c,
-                                radius = r,
-                            ),
-                            radius = r,
-                            center = c,
-                        )
-                    }
-                    if (rightKnobPressed) {
-                        val c = Offset(side * TurntableGeometrySpec.RIGHT_KNOB_CX, side * TurntableGeometrySpec.RIGHT_KNOB_CY)
-                        val r = side * TurntableGeometrySpec.RIGHT_KNOB_R * rightKnobScale
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color.Black.copy(alpha = 0.16f), Color.Transparent),
-                                center = c,
-                                radius = r,
-                            ),
-                            radius = r,
-                            center = c,
-                        )
-                    }
-                }
-            }
-
-            // 3. Spinning 33⅓ RPM Photorealistic Vinyl Disc + Center Album Art Label
+            val disc = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset(vinylTopLeftX, vinylTopLeftY).size(vinylBoxDp)
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .offset(x = vinylTopLeftX, y = vinylTopLeftY)
-                    .size(vinylBoxDp)
-                    .graphicsLayer { rotationZ = discAngleDeg },
+                modifier = disc.graphicsLayer { rotationZ = discAngleDeg },
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.img_turntable_vinyl),
+                    painter = painterResource(R.drawable.img_turntable_vinyl),
                     contentDescription = null,
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (!artworkUri.isNullOrBlank()) {
-                    AsyncImage(
-                        model = artworkUri,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(labelDiaDp)
-                            .clip(CircleShape),
-                    )
-                    Canvas(modifier = Modifier.size(labelDiaDp)) {
-                        drawCircle(
-                            color = Color.Black.copy(alpha = 0.25f),
-                            radius = size.minDimension * 0.495f,
-                            style = Stroke(width = 1.dp.toPx()),
+                Crossfade(
+                    targetState = artwork,
+                    modifier = Modifier.size(labelDiaDp).clip(CircleShape),
+                    animationSpec = tween(if (reducedMotion || batterySaverMode) 0 else 420),
+                    label = "sleeve",
+                ) { cover ->
+                    if (cover != null) {
+                        Image(
+                            bitmap = cover, contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.Medium,
+                            modifier = Modifier.fillMaxSize().testTag("record_label"),
                         )
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.14f),
-                            radius = size.minDimension * 0.23f,
-                            style = Stroke(width = 0.75.dp.toPx()),
-                        )
+                    } else {
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawCircle(Brush.linearGradient(listOf(palette.warmBrass, palette.accent)))
+                            repeat(5) { i ->
+                                drawCircle(
+                                    Color.White.copy(alpha = .62f),
+                                    size.minDimension * (.19f + i * .044f),
+                                    center + Offset(-.12f, .08f) * size.minDimension,
+                                    style = Stroke(size.minDimension * .013f),
+                                )
+                            }
+                        }
                     }
                 }
             }
+            Canvas(disc) { drawDiscFinish(palette) }
 
-            // 4. Stationary Studio Reflection Overlay + Center Spindle Cap (NEVER rotates)
-            Canvas(
-                modifier = Modifier
-                    .offset(x = vinylTopLeftX, y = vinylTopLeftY)
-                    .size(vinylBoxDp),
-            ) {
-                drawStationaryVinylSheenAndSpindle(palette = palette)
-            }
-
-            // 5. Accessible 48dp+ Interactive Touch Targets for Left Y-Knob & Right Circular Knob
+            // The gesture areas are deliberately larger than the knobs.
             Box(
                 modifier = Modifier
-                    .offset(
+                    .align(AbsoluteAlignment.TopLeft)
+                    .absoluteOffset(
                         x = sideDp * TurntableGeometrySpec.LEFT_KNOB_CX - leftKnobTapSize / 2f,
                         y = sideDp * TurntableGeometrySpec.LEFT_KNOB_CY - leftKnobTapSize / 2f,
                     )
@@ -393,7 +335,8 @@ fun TurntableDeck(
 
             Box(
                 modifier = Modifier
-                    .offset(
+                    .align(AbsoluteAlignment.TopLeft)
+                    .absoluteOffset(
                         x = sideDp * TurntableGeometrySpec.RIGHT_KNOB_CX - rightKnobTapSize / 2f,
                         y = sideDp * TurntableGeometrySpec.RIGHT_KNOB_CY - rightKnobTapSize / 2f,
                     )
@@ -411,45 +354,24 @@ fun TurntableDeck(
                     .semantics { contentDescription = cdPlayPause },
             )
 
-            // 6. Synchronized 3D Tonearm Cast Shadow Layer
-            Image(
-                painter = painterResource(id = R.drawable.img_turntable_tonearm_shadow),
-                contentDescription = null,
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier
-                    .offset(x = tonearmLeftX, y = tonearmTopY)
-                    .size(width = tonearmW, height = tonearmH)
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(
-                            TurntableGeometrySpec.TONEARM_PIVOT_NORM_X,
-                            TurntableGeometrySpec.TONEARM_PIVOT_NORM_Y,
-                        )
-                        rotationZ = armSweepDeg
-                        translationX = (2.6f + liftFraction * 3.2f).dp.toPx()
-                        translationY = (4.2f + liftFraction * 3.8f).dp.toPx()
-                        alpha = if (isTonearmLifted) 0.72f else 0.94f
-                    },
-            )
-
-            // 7. High-Resolution 3D Articulated Tonearm Image Rotating Around Exact Gimbal Pivot
-            Image(
-                painter = painterResource(id = R.drawable.img_turntable_tonearm),
-                contentDescription = null,
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier
-                    .offset(x = tonearmLeftX, y = tonearmTopY)
-                    .size(width = tonearmW, height = tonearmH)
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(
-                            TurntableGeometrySpec.TONEARM_PIVOT_NORM_X,
-                            TurntableGeometrySpec.TONEARM_PIVOT_NORM_Y,
-                        )
-                        rotationZ = armSweepDeg
-                        val liftScale = 1f + liftFraction * 0.014f
-                        scaleX = liftScale
-                        scaleY = liftScale
-                    },
-            )
+            val pivot = TransformOrigin(TurntableGeometrySpec.PIVOT_CX, TurntableGeometrySpec.PIVOT_CY)
+            Canvas(
+                Modifier.fillMaxSize().graphicsLayer {
+                    transformOrigin = pivot
+                    rotationZ = armSweepDeg
+                    translationX = size.width * (.007f + liftFraction * .009f)
+                    translationY = size.height * (.011f + liftFraction * .011f)
+                    alpha = 1f - .36f * liftFraction
+                },
+            ) { drawArmShadow() }
+            Canvas(
+                Modifier.fillMaxSize().graphicsLayer {
+                    transformOrigin = pivot
+                    rotationZ = armSweepDeg
+                    scaleX = 1f + liftFraction * .014f
+                    scaleY = scaleX
+                },
+            ) { drawPolishedArm(palette) }
         }
     }
 }

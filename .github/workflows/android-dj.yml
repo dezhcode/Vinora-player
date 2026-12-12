@@ -32,16 +32,16 @@ jobs:
           keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Android Debug,O=Android,C=US' \
             -keyalg RSA -keysize 2048 -validity 10000
-      - name: Assemble and verify DJ
+      - name: Assemble and verify player
         run: |
           gradle --no-daemon --no-configuration-cache :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk Vinora-DJ-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk Vinora-Player-debug.apk
       - name: Test reports
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: DJ-tests
+          name: Player-tests
           path: app/build/test-results/testDebugUnitTest
       - name: Prepare MP3 encoder for synthetic fixtures
         run: |
@@ -51,20 +51,20 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Test DJ on Android 14
+      - name: Test turntable on Android 14
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
-          script: python3 .github/dj-smoke.py
-      - name: Capture DJ UI
+          script: python3 .github/sleeve-smoke.py
+      - name: Capture Now Playing
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: DJ-preview
+          name: Sleeve-preview
           path: capture/
       - uses: actions/upload-artifact@v6
         with:
-          name: Vinora-DJ
-          path: Vinora-DJ-debug.apk
+          name: Vinora-Player
+          path: Vinora-Player-debug.apk
           if-no-files-found: error

@@ -57,7 +57,7 @@ class TurntableDeckTest {
         composeRule.setContent {
             PlinthTheme(themeMode = ThemeMode.LIGHT) {
                 TurntableDeck(
-                    artworkUri = null,
+                    artwork = null,
                     isPlaying = false,
                     progressFraction = 0.35f,
                     volume = 0.75f,
@@ -88,7 +88,7 @@ class TurntableDeckTest {
         composeRule.setContent {
             PlinthTheme(themeMode = ThemeMode.DARK) {
                 TurntableDeck(
-                    artworkUri = null,
+                    artwork = null,
                     isPlaying = true,
                     progressFraction = 0.4f,
                     volume = 0.5f,
