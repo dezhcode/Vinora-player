@@ -184,23 +184,24 @@ internal fun DrawScope.drawDiscFinish(p: PlinthPalette) {
     val label = size.minDimension * TurntableGeometrySpec.LABEL_TO_DECK_RATIO / (2f * TurntableGeometrySpec.VINYL_ASSET_BOX_RATIO)
     val a = p.accent
     val b = p.warmBrass
-    // A fractional angle keeps the sweep seam off the pixel grid, even when parent layers
-    // translate by a half-pixel during a theme or font change.
-    rotate(4.75f, c) {
-        drawCircle(
-            Brush.sweepGradient(
-                0f to a.copy(alpha = .10f), .084f to b.copy(alpha = .34f),
-                .109f to white.copy(alpha = .23f), .15f to b.copy(alpha = .14f),
-                .22f to Color.Transparent, .32f to a.copy(alpha = .19f),
-                .46f to Color.Transparent, .552f to a.copy(alpha = .21f),
-                .589f to a.copy(alpha = .47f), .61f to white.copy(alpha = .33f),
-                .648f to b.copy(alpha = .13f), .72f to Color.Transparent,
-                .844f to b.copy(alpha = .21f), .92f to Color.Transparent, 1f to a.copy(alpha = .10f),
-                center = c + Offset(0f, .25f),
-            ),
-            (r + label) / 2f, c, style = Stroke(r - label),
-        )
-    }
+    // Some GPU drivers draw the wrap point of a full sweep as a bright radial line.
+    // Fade out both ends and leave the transparent sector outside the painted arc.
+    val mid = (r + label) / 2f
+    drawArc(
+        brush = Brush.sweepGradient(
+            0f to Color.Transparent, .016f to Color.Transparent, .05f to a.copy(alpha = .14f),
+            .084f to b.copy(alpha = .34f), .109f to white.copy(alpha = .23f),
+            .15f to b.copy(alpha = .14f), .22f to Color.Transparent, .32f to a.copy(alpha = .19f),
+            .46f to Color.Transparent, .552f to a.copy(alpha = .21f),
+            .589f to a.copy(alpha = .47f), .61f to white.copy(alpha = .33f),
+            .648f to b.copy(alpha = .13f), .72f to Color.Transparent,
+            .844f to b.copy(alpha = .21f), .92f to Color.Transparent, 1f to Color.Transparent,
+            center = c,
+        ),
+        startAngle = 4f, sweepAngle = 352f, useCenter = false,
+        topLeft = c - Offset(mid, mid), size = Size(mid * 2f, mid * 2f),
+        style = Stroke(r - label),
+    )
     drawCircle(white.copy(alpha = .32f), r * .987f, c, style = Stroke(r * .003f))
     drawCircle(black, label * 1.045f, c, style = Stroke(label * .08f))
     drawCircle(turnedMetal(c, b), label * 1.015f, c, style = Stroke(label * .034f))
