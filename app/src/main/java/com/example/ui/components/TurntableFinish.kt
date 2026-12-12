@@ -102,17 +102,15 @@ internal fun DrawScope.drawRecordBase(p: PlinthPalette, detailed: Boolean) = onD
     }
     // Recess, bright platter lip, strobe notches, rubber mat.
     val r = TurntableGeometrySpec.VINYL_RADIUS_RATIO * 1000f
-    // Fade to zero inside the shader, away from the outer geometry's antialiased edge.
     val shadowCenter = axis + Offset(4f, 9f)
-    val shadowRadius = r + 61f
-    drawRect(
-        Brush.radialGradient(
-            0f to black.copy(alpha = .65f), .89f to black.copy(alpha = .65f),
-            .937f to black.copy(alpha = .39f), .985f to Color.Transparent, 1f to Color.Transparent,
-            center = shadowCenter, radius = shadowRadius,
-        ),
-        shadowCenter - Offset(shadowRadius, shadowRadius), Size(shadowRadius * 2f, shadowRadius * 2f),
-    )
+    // Overlapping narrow penumbras avoid gradient banding at the edge of a dark platter.
+    repeat(steps) { index ->
+        val t = index.toFloat() / steps
+        drawCircle(
+            black.copy(alpha = (.20f + t) / steps),
+            r + 37f - t * 29f, shadowCenter, style = Stroke(34f),
+        )
+    }
     drawCircle(white.copy(alpha = .62f), r + 31f, axis + Offset(0f, 3f))
     drawCircle(Brush.verticalGradient(listOf(graphite, steel), 100f, 865f), r + 31f, axis)
     drawCircle(graphite, r + 26f, axis)
@@ -195,7 +193,8 @@ internal fun DrawScope.drawDiscFinish(p: PlinthPalette) {
             .589f to a.copy(alpha = .47f), .61f to white.copy(alpha = .33f),
             .648f to b.copy(alpha = .13f), .72f to Color.Transparent,
             .844f to b.copy(alpha = .21f), .92f to Color.Transparent, 1f to a.copy(alpha = .10f),
-            center = c,
+            // Place the 0/360 degree seam between pixels on odd-sized platters.
+            center = Offset(c.x, c.y.toInt().toFloat()),
         ),
         (r + label) / 2f, c, style = Stroke(r - label),
     )

@@ -57,13 +57,7 @@ internal fun rememberPlayerArtwork(track: Track): PlayerArtwork {
             val swatch = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
             val pixels = IntArray(48 * 48)
             swatch.getPixels(pixels, 0, 48, 0, 0, 48, 48)
-            // A small, filtered copy gives the backdrop a soft focus even on pre-Android 12 devices.
-            val scale = 180f / maxOf(bitmap.width, bitmap.height)
-            val soft = Bitmap.createScaledBitmap(
-                bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1),
-                (bitmap.height * scale).toInt().coerceAtLeast(1), true,
-            )
-            PlayerArtwork(bitmap.asImageBitmap(), soft.asImageBitmap(), sampleRecordColors(pixels))
+            PlayerArtwork(bitmap.asImageBitmap(), softFocus(bitmap).asImageBitmap(), sampleRecordColors(pixels))
                 .also { covers.put(track, it) }
         }
     }
@@ -104,4 +98,40 @@ private suspend fun readCover(context: Context, track: Track): Bitmap? {
         }
     }
     return if (art?.scheme == "content") decode(art) else null
+}
+
+/** Filter the small background copy off the UI thread. Keep the original sleeve sharp.
+ * Each horizontal pass writes transposed pixels so the same code handles both axes.
+ */
+private fun softFocus(bitmap: Bitmap): Bitmap {
+    val scale = 216f / maxOf(bitmap.width, bitmap.height)
+    val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
+    val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
+    val pixels = IntArray(width * height)
+    val buffer = IntArray(pixels.size)
+    Bitmap.createScaledBitmap(bitmap, width, height, true).getPixels(pixels, 0, width, 0, 0, width, height)
+    fun pass(src: IntArray, dst: IntArray, w: Int, h: Int) {
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                var a = 0
+                var r = 0
+                var g = 0
+                var b = 0
+                for (dx in -2..2) {
+                    val pixel = src[row + (x + dx).coerceIn(0, w - 1)]
+                    a += pixel ushr 24
+                    r += pixel ushr 16 and 255
+                    g += pixel ushr 8 and 255
+                    b += pixel and 255
+                }
+                dst[x * h + y] = (a / 5 shl 24) or (r / 5 shl 16) or (g / 5 shl 8) or (b / 5)
+            }
+        }
+    }
+    repeat(2) {
+        pass(pixels, buffer, width, height)
+        pass(buffer, pixels, height, width)
+    }
+    return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
 }
