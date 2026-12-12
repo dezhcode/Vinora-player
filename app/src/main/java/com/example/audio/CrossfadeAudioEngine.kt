@@ -305,7 +305,10 @@ class CrossfadeAudioEngine(
             return
         }
 
-        val duration = active.duration
+        val duration = active.duration.takeIf { it > 0 } ?: dj?.let { set ->
+            set.outgoing.durationMs.takeIf { it > 0 }
+                ?: active.currentMediaItem?.mediaMetadata?.extras?.getLong(DjSession.DURATION_KEY)
+        } ?: return
         val position = active.currentPosition
         if (duration <= 0L || position < 0L) return
         dj?.let { return tickDj(it, position, duration) }

@@ -57,8 +57,10 @@ fun DjScreen(
     onStop: () -> Unit,
     onNext: () -> Unit,
     onImport: () -> Unit,
+    demos: Boolean = false,
 ) {
     val colors = LocalPlinthColors.current
+    val secondary = androidx.compose.ui.graphics.lerp(colors.inkSecondary, colors.inkPrimary, 0.18f)
     val strings = LocalAppStrings.current
     val active = state.active
     val running = active && playing
@@ -92,13 +94,14 @@ fun DjScreen(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = when {
-                            starting -> strings.djHint
+                            starting -> if (demos) strings.djDemo else strings.djHint
                             active -> track?.artist.orEmpty()
                             state.failed -> strings.djFailed
                             !canMix -> strings.djNeedMusic
+                            demos -> strings.djDemo
                             else -> strings.djHint
                         },
-                        color = colors.inkSecondary, style = MaterialTheme.typography.bodyLarge,
+                        color = secondary, style = MaterialTheme.typography.bodyLarge,
                         textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -122,7 +125,9 @@ fun DjScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(strings.dj, style = MaterialTheme.typography.headlineMedium, color = colors.inkPrimary)
-                if (active) {
+                if (demos && canMix && !starting && !active) {
+                    TextButton(onClick = onImport, modifier = Modifier.testTag("dj_import")) { Text(strings.importAudio) }
+                } else if (active) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         Box(Modifier.size(7.dp).background(if (running) Color(0xFF00B699) else colors.inkMuted, CircleShape))
                         Text(
@@ -131,7 +136,7 @@ fun DjScreen(
                                 incoming != null -> strings.djMixing
                                 else -> strings.djPlaying
                             },
-                            style = MaterialTheme.typography.labelLarge, color = colors.inkSecondary,
+                            style = MaterialTheme.typography.labelLarge, color = secondary,
                             modifier = Modifier.testTag("dj_status"),
                         )
                     }

@@ -285,11 +285,13 @@ fun PlinthApp(
                                     MainTab.DJ -> {
                                         val starting by viewModel.startingDj.collectAsStateWithLifecycle()
                                         val canMix = remember(uiState.tracks) { uiState.tracks.djPool().size >= 2 }
+                                        val demos = remember(uiState.tracks) { uiState.tracks.all { it.isBuiltIn } }
                                         val byId = remember(uiState.queue) { uiState.queue.associateBy { it.id } }
                                         DjScreen(
                                             state = dj,
                                             starting = starting,
                                             canMix = canMix,
+                                            demos = demos,
                                             playing = uiState.isPlaying,
                                             current = byId[dj.currentId],
                                             incoming = byId[dj.incomingId],

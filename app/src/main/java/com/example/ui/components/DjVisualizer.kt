@@ -149,6 +149,7 @@ internal fun DjVisualizer(
             rotate(-p * 114.592f) {
                 drawCircle(a, 2.8.dp.toPx(), center + Offset(radius * 0.98f, 0f))
                 drawCircle(b, 2.dp.toPx(), center - Offset(radius * 0.98f, 0f))
+                drawCircle(Color(0xFF11111E), radius * 0.51f)
                 drawCircle(grooves, radius * 0.51f)
                 repeat(12) { index ->
                     drawCircle(Color.White.copy(alpha = if (index % 3 == 0) 0.19f else 0.07f),
