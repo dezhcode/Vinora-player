@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -130,7 +131,7 @@ fun NowPlayingScreen(
             buttonBottom = lerp(palette.accent, Color.Black, .28f),
             buttonPressedTop = lerp(palette.accent, Color.Black, .32f),
             buttonPressedBottom = palette.accent,
-            inkPrimary = Color.White,
+            inkPrimary = if (palette.accent.luminance() > .35f) Color(0xFF10131A) else Color.White,
         )
     }
     val strings = LocalAppStrings.current
@@ -153,6 +154,8 @@ fun NowPlayingScreen(
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
+                // Two equal buttons beside the 78dp dial, two 16dp gaps and 24dp side insets.
+                val skipWidth = ((maxWidth - 158.dp) / 2f).coerceIn(48.dp, 90.dp)
                 val compact = maxHeight < 580.dp
                 val column = if (compact) {
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = 610.dp)
@@ -393,7 +396,7 @@ fun NowPlayingScreen(
                             hapticsEnabled = hapticsEnabled,
                             feedbackEvent = FeedbackEvent.SKIP_METALLIC,
                             modifier = Modifier
-                                .weight(1f)
+                                .width(skipWidth)
                                 .height(52.dp)
                                 .testTag("btn_previous"),
                         ) {
@@ -418,7 +421,7 @@ fun NowPlayingScreen(
                             ) {
                                 MorphingPlayPauseIcon(
                                     isPlaying = isPlaying,
-                                    tint = Color.White,
+                                    tint = playColors.inkPrimary,
                                     modifier = Modifier.size(26.dp),
                                 )
                             }
@@ -432,7 +435,7 @@ fun NowPlayingScreen(
                             hapticsEnabled = hapticsEnabled,
                             feedbackEvent = FeedbackEvent.SKIP_METALLIC,
                             modifier = Modifier
-                                .weight(1f)
+                                .width(skipWidth)
                                 .height(52.dp)
                                 .testTag("btn_next"),
                         ) {

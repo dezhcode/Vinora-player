@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 output = Path('capture')
 output.mkdir(exist_ok=True)
-package = 'com.aistudio.plinthaudio.vxqrkm'
+package = 'com.aistudio.plinthaudio.vxqrkm.sleeve'
 def adb(*args):
     return subprocess.check_output(['adb', *args])
 
@@ -105,6 +105,7 @@ def check():
 adb('shell','wm','size','900x2000')
 adb('shell','wm','density','375')
 adb('install','-g','Vinora-Player-debug.apk')
+adb('install','-g','Vinora-Preview.apk')
 try:
     prepare_tracks()
     time.sleep(3)

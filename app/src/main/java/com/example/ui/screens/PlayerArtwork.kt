@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
 import coil.request.ImageRequest
+import coil.size.Scale
 import com.example.data.Track
 import com.example.ui.theme.RecordColors
 import com.example.ui.theme.sampleRecordColors
@@ -48,7 +49,10 @@ internal fun rememberPlayerArtwork(track: Track): PlayerArtwork {
     // Keep the previous frame until decoding finishes. Changing the key cancels out-of-order loads.
     val artwork by produceState(covers.get(track) ?: placeholder, track, context) {
         value = covers.get(track) ?: withContext(Dispatchers.IO) {
-            val bitmap = readCover(context, track) ?: return@withContext placeholder
+            val decoded = readCover(context, track) ?: return@withContext placeholder
+            val bitmap = if (Build.VERSION.SDK_INT >= 26 && decoded.config == Bitmap.Config.HARDWARE) {
+                decoded.copy(Bitmap.Config.ARGB_8888, false) ?: return@withContext placeholder
+            } else decoded
             ensureActive()
             val swatch = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
             val pixels = IntArray(48 * 48)
@@ -69,7 +73,7 @@ internal fun rememberPlayerArtwork(track: Track): PlayerArtwork {
 private suspend fun readCover(context: Context, track: Track): Bitmap? {
     suspend fun decode(data: Any): Bitmap? = try {
         val request = ImageRequest.Builder(context).data(data)
-            .size(COVER_SIZE).allowHardware(false).bitmapConfig(Bitmap.Config.ARGB_8888).build()
+            .size(COVER_SIZE).scale(Scale.FIT).allowHardware(false).bitmapConfig(Bitmap.Config.ARGB_8888).build()
         context.imageLoader.execute(request).drawable?.toBitmap()
     } catch (cancel: CancellationException) {
         throw cancel
