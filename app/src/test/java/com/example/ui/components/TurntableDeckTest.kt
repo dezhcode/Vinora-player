@@ -1,10 +1,12 @@
 package com.example.ui.components
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import com.example.data.GraphicsQuality
+import com.example.ui.i18n.AppLanguage
 import com.example.ui.theme.PlinthTheme
 import com.example.ui.theme.ThemeMode
 import org.junit.Assert.assertEquals
@@ -86,7 +88,7 @@ class TurntableDeckTest {
         var toggled = 0
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            PlinthTheme(themeMode = ThemeMode.DARK) {
+            PlinthTheme(themeMode = ThemeMode.DARK, language = AppLanguage.FA) {
                 TurntableDeck(
                     artwork = null,
                     isPlaying = true,
@@ -107,6 +109,9 @@ class TurntableDeckTest {
         composeRule.mainClock.advanceTimeBy(120)
         composeRule.onNodeWithTag("turntable_deck").assertIsDisplayed()
         composeRule.onNodeWithTag("turntable_left_knob").assertIsDisplayed()
+        val volume = composeRule.onNodeWithTag("turntable_left_knob").getUnclippedBoundsInRoot()
+        val power = composeRule.onNodeWithTag("turntable_right_knob").getUnclippedBoundsInRoot()
+        assertTrue("Physical controls stay aligned with the chassis in Persian", volume.right < power.left)
         composeRule.onNodeWithTag("turntable_right_knob").performClick()
         composeRule.mainClock.advanceTimeBy(48)
         assertEquals(1, toggled)

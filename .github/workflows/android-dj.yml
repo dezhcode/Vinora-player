@@ -34,7 +34,7 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000
       - name: Assemble and verify player
         run: |
-          gradle --no-daemon --no-configuration-cache :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
+          gradle --no-daemon --no-configuration-cache :app:assembleDebug
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
           cp app/build/outputs/apk/debug/app-debug.apk Vinora-Player-debug.apk
       - name: Build a separate preview install without replacing previous debug builds
@@ -45,12 +45,31 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk Vinora-Preview.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify Vinora-Preview.apk
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging Vinora-Preview.apk | sed -n '1,2p'
+          git restore app/build.gradle.kts app/src/main/res/values/strings.xml
+      - name: Cache Android test runtime
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: android-tests-api36-13921718-i7
+      - name: Player unit and Compose tests
+        id: unit
+        continue-on-error: true
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2
+        run: gradle --no-daemon --no-configuration-cache :app:testDebugUnitTest
       - name: Test reports
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: Player-tests
           path: app/build/test-results/testDebugUnitTest
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Vinora-Player
+          path: |
+            Vinora-Player-debug.apk
+            Vinora-Preview.apk
+          if-no-files-found: error
       - name: Prepare MP3 encoder for synthetic fixtures
         run: |
           command -v lame || sudo apt-get install --no-install-recommends -qq -y lame || { sudo apt-get update -qq && sudo apt-get install -qq -y lame; }
@@ -71,10 +90,6 @@ jobs:
         with:
           name: Sleeve-preview
           path: capture/
-      - uses: actions/upload-artifact@v6
-        with:
-          name: Vinora-Player
-          path: |
-            Vinora-Player-debug.apk
-            Vinora-Preview.apk
-          if-no-files-found: error
+      - name: Check all unit tests passed
+        if: steps.unit.outcome != 'success'
+        run: exit 1
