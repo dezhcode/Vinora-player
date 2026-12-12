@@ -198,6 +198,8 @@ class CrossfadeAudioEngine(
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
+                    // AudioTrack can ramp tempo without draining and restarting Sonic for each step.
+                    .setEnableAudioTrackPlaybackParams(true)
                     .setAudioProcessors(arrayOf(processor))
                     .build()
             }

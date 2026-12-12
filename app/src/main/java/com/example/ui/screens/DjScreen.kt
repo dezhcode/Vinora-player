@@ -129,7 +129,7 @@ fun DjScreen(
                             when {
                                 !running -> strings.djPaused
                                 incoming != null -> strings.djMixing
-                                else -> strings.playing
+                                else -> strings.djPlaying
                             },
                             style = MaterialTheme.typography.labelLarge, color = colors.inkSecondary,
                             modifier = Modifier.testTag("dj_status"),

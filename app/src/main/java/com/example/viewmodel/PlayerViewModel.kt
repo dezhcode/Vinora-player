@@ -43,7 +43,11 @@ import com.example.data.UserPreferences
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.theme.ThemeMode
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -118,17 +122,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Keep personal music separate from the generated demo set. */
     fun toggleDj() {
+        if (_startingDj.value) return
         if (djState.value.active) {
             togglePlayPause()
             return
         }
-        if (_startingDj.value) return
         val controller = mediaController ?: return
         val tracks = uiState.value.tracks.djPool()
         if (tracks.size < 2) return
         val live = _currentTrack.value?.takeIf { controller.isPlaying && it in tracks }
         val recent = uiState.value.recentTracks.take(5).map { it.id }.toSet()
-        val opener = live ?: tracks.filterNot { it.id in recent }.ifEmpty { tracks }.random()
+        val fresh = tracks.filterNot { it.id in recent }.ifEmpty { tracks }
+        val opener = live ?: fresh.filter { it.durationMs >= 20_000L }.ifEmpty { fresh }.random()
         _startingDj.value = true
         openerJob = viewModelScope.launch {
             try {
@@ -144,25 +149,42 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     _positionMs.value = cue
                     syncQueueToControllerIfIdle(tracks, idx, cue, autoPlay = false)
                 }
-                val result = controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_DJ_START, Bundle.EMPTY), Bundle.EMPTY)
-                result.addListener({
-                    if (_startingDj.value) {
-                        _startingDj.value = false
-                        if (runCatching { result.get().resultCode }.getOrNull() == SessionResult.RESULT_SUCCESS) {
-                            controller.play()
-                        } else {
-                            DjBus.publish(DjState(failed = true))
-                        }
+                // Playlist commands and custom commands use separate queues in Media3.
+                // Wait for the actual deck before binding the mixer to this playlist.
+                val ready = withTimeoutOrNull(12_000L) {
+                    while (controller.playbackState != Player.STATE_READY ||
+                        controller.currentMediaItem?.mediaId != opener.id
+                    ) {
+                        if (controller.playerError != null) return@withTimeoutOrNull false
+                        delay(30)
                     }
-                }, ContextCompat.getMainExecutor(appContext))
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    true
+                }
+                if (ready == true && startDjSession(controller)) {
+                    controller.play()
+                } else {
+                    DjBus.publish(DjState(failed = true))
+                }
+            } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                _startingDj.value = false
                 DjBus.publish(DjState(failed = true))
+            } finally {
+                _startingDj.value = false
             }
         }
     }
+
+    private suspend fun startDjSession(controller: MediaController): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            val result = controller.sendCustomCommand(
+                SessionCommand(PlaybackService.CMD_DJ_START, Bundle.EMPTY), Bundle.EMPTY,
+            )
+            result.addListener({
+                val code = runCatching { result.get().resultCode }.getOrNull()
+                continuation.resume(code == SessionResult.RESULT_SUCCESS)
+            }, ContextCompat.getMainExecutor(appContext))
+        }
 
     fun stopDj() {
         openerJob?.cancel()

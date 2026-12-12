@@ -39,7 +39,7 @@ print(tests.decode(),flush=True)
 (output/'device-tests.txt').write_bytes(tests)
 adb('shell','am','start','-W','-n',package+'/com.example.MainActivity')
 try:
-    time.sleep(12)
+    time.sleep(16)
     tap('Auto DJ')
     time.sleep(2)
     capture('idle')
