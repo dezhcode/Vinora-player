@@ -152,13 +152,13 @@ class CrossfadeSessionPlayer(
     }
 
     override fun pause() {
-        engine.cancelCrossfadeAndRestoreActive()
+        if (!engine.inDjMode) engine.cancelCrossfadeAndRestoreActive()
         active.pause()
     }
 
     override fun setPlayWhenReady(playWhenReady: Boolean) {
         if (!playWhenReady) {
-            engine.cancelCrossfadeAndRestoreActive()
+            if (!engine.inDjMode) engine.cancelCrossfadeAndRestoreActive()
         } else {
             engine.onActivePlaybackCommand()
         }
@@ -168,6 +168,7 @@ class CrossfadeSessionPlayer(
     override fun getPlayWhenReady(): Boolean = active.playWhenReady
 
     override fun setRepeatMode(repeatMode: Int) {
+        if (active.repeatMode == repeatMode) return
         active.repeatMode = repeatMode
         engine.invalidateStandbyOnQueueOrModeChange()
     }
@@ -175,6 +176,7 @@ class CrossfadeSessionPlayer(
     override fun getRepeatMode(): Int = active.repeatMode
 
     override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+        if (active.shuffleModeEnabled == shuffleModeEnabled) return
         active.shuffleModeEnabled = shuffleModeEnabled
         engine.invalidateStandbyOnQueueOrModeChange()
     }
@@ -247,22 +249,26 @@ class CrossfadeSessionPlayer(
 
     @Deprecated("Deprecated in Java")
     override fun next() {
+        if (engine.requestDjNext()) return
         engine.cancelCrossfadeAndRestoreActive()
         active.next()
     }
 
     @Deprecated("Deprecated in Java")
     override fun seekToNextWindow() {
+        if (engine.requestDjNext()) return
         engine.cancelCrossfadeAndRestoreActive()
         active.seekToNextWindow()
     }
 
     override fun seekToNextMediaItem() {
+        if (engine.requestDjNext()) return
         engine.cancelCrossfadeAndRestoreActive()
         active.seekToNextMediaItem()
     }
 
     override fun seekToNext() {
+        if (engine.requestDjNext()) return
         engine.cancelCrossfadeAndRestoreActive()
         active.seekToNext()
     }

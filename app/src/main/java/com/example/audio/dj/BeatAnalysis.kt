@@ -165,19 +165,25 @@ internal class BeatWindow(private val startMs: Long, private val sampleRate: Int
             }
         }
         val accents = DoubleArray(4)
+        val counts = IntArray(4)
         var beat = 0
         var hits = 0
         var t = phase.toDouble()
         while (t < bins - 1) {
             val pulse = envelope[t.roundToInt()]
-            accents[beat % 4] += max(0.0, pulse)
+            // Compression makes a soft and a loud transient look alike. Use the actual
+            // level just after each attack to tell the bar accent from the other beats.
+            var peak = 0.0
+            for (i in t.roundToInt()..minOf(t.roundToInt() + 4, bins - 1)) peak = max(peak, levels[i])
+            accents[beat % 4] += peak * max(0.0, pulse)
+            counts[beat % 4]++
             if (pulse > mean) hits++
             t += period
             beat++
         }
         if (hits < 4) return fallback
         val confidence = (best * 0.8 + 0.35 * hits / beat).coerceIn(0.0, 1.0)
-        val bar = accents.indices.maxBy { accents[it] }
+        val bar = accents.indices.maxBy { accents[it] / maxOf(counts[it], 1) }
         val anchor = startMs + ((phase + bar * period) * 10).roundToLong()
         val candidate = MixProfile(durationMs, 6000 / period, confidence, anchor, begin, energy)
         return if (candidate.hasGrid) candidate else fallback
