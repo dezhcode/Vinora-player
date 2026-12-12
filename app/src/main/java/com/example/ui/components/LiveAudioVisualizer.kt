@@ -239,7 +239,7 @@ private fun PlaybackTimeAndScrubRail(
     Canvas(
         modifier = Modifier
             .fillMaxWidth(0.76f)
-            .height(20.dp)
+            .height(28.dp)
             .testTag("playback_scrub_bar")
             .pointerInput(safeDuration) {
                 detectTapGestures { offset ->
