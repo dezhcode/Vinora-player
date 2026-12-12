@@ -22,6 +22,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '9.3.1'
+          cache-read-only: false
       - name: Install Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -31,11 +32,36 @@ jobs:
           keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Android Debug,O=Android,C=US' \
             -keyalg RSA -keysize 2048 -validity 10000
-      - name: Check DJ logic
-        run: gradle --no-daemon --no-configuration-cache :app:testDebugUnitTest --tests 'com.example.audio.dj.*' --tests 'com.example.CrossfadeAndTransportTest'
+      - name: Assemble and verify DJ
+        run: |
+          gradle --no-daemon --no-configuration-cache :app:assembleDebug :app:testDebugUnitTest --tests 'com.example.audio.dj.*' --tests 'com.example.CrossfadeAndTransportTest'
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk Vinora-DJ-debug.apk
       - name: Test reports
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: DJ-tests
           path: app/build/test-results/testDebugUnitTest
+      - name: Enable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test DJ on Android 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: python3 .github/dj-smoke.py
+      - name: Capture DJ UI
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: DJ-preview
+          path: capture/
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Vinora-DJ
+          path: Vinora-DJ-debug.apk
+          if-no-files-found: error

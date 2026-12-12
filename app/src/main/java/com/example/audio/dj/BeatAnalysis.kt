@@ -133,6 +133,12 @@ internal class BeatWindow(private val startMs: Long, private val sampleRate: Int
             }
         }
         if (best < 0.16) return fallback
+        // A strong downbeat every two beats can win by a small margin. Prefer the
+        // faster pulse only if the intermediate beats really recur in the signal.
+        if (period >= 66.0 && strength(period / 2) >= best * 0.84) {
+            period /= 2
+            best = strength(period)
+        }
         // Fit sub-bin peak locations at successive harmonics.
         var weightedPeriod = 0.0
         var weights = 0.0

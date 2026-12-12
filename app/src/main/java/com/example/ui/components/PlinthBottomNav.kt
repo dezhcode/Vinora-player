@@ -36,13 +36,9 @@ import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPlinthColors
 
 enum class MainTab {
-    HOME, EXPLORE, LIBRARY
+    HOME, EXPLORE, DJ, LIBRARY
 }
 
-/**
- * Ultra-minimal 3-icon bottom navigation bar crafted after the reference image:
- * Home (rounded house + arch), Explore (iconic orbital Saturn/vinyl planet), Library (bookmark crate).
- */
 @Composable
 fun PlinthBottomNav(
     selectedTab: MainTab,
@@ -89,6 +85,26 @@ fun PlinthBottomNav(
                 },
             ) { color, selected ->
                 OrbitalPlanetIcon(color = color, filled = selected, modifier = Modifier.size(26.dp))
+            }
+
+            NavIconSlot(
+                label = strings.dj,
+                selected = selectedTab == MainTab.DJ,
+                testTag = "nav_dj",
+                onClick = {
+                    PlinthFeedback.trigger(FeedbackEvent.TAP_SUBTLE)
+                    onSelectTab(MainTab.DJ)
+                },
+            ) { color, selected ->
+                Canvas(Modifier.size(26.dp)) {
+                    val heights = listOf(0.22f, 0.54f, 0.88f, 0.40f, 0.67f, 0.27f)
+                    heights.forEachIndexed { i, height ->
+                        val x = size.width * (0.09f + i * 0.164f)
+                        val dy = height * size.height * 0.45f
+                        drawLine(color, Offset(x, center.y - dy), Offset(x, center.y + dy),
+                            (if (selected) 3.dp else 2.dp).toPx(), StrokeCap.Round)
+                    }
+                }
             }
 
             NavIconSlot(

@@ -15,6 +15,11 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import androidx.media3.session.SessionResult
+import com.example.audio.dj.DjBus
+import com.example.audio.dj.DjSession
+import com.example.audio.dj.DjState
+import com.example.audio.dj.LocalAudioAnalyzer
 import com.example.audio.AudioEqualizerController
 import com.example.audio.EqualizerState
 import com.example.audio.PlaybackService
@@ -104,6 +109,72 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val spectrum: StateFlow<SpectrumSnapshot> = SpectrumBus.spectrum
     val equalizerState: StateFlow<EqualizerState> = AudioEqualizerController.state
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    val djState = DjBus.state
+    val djBlend = DjBus.blend
+    private val _startingDj = MutableStateFlow(false)
+    val startingDj = _startingDj.asStateFlow()
+    private var openerJob: Job? = null
+
+    /** Keep personal music separate from the generated demo set. */
+    fun toggleDj() {
+        if (djState.value.active) {
+            togglePlayPause()
+            return
+        }
+        if (_startingDj.value) return
+        val controller = mediaController ?: return
+        val tracks = uiState.value.tracks.djPool()
+        if (tracks.size < 2) return
+        val live = _currentTrack.value?.takeIf { controller.isPlaying && it in tracks }
+        val recent = uiState.value.recentTracks.take(5).map { it.id }.toSet()
+        val opener = live ?: tracks.filterNot { it.id in recent }.ifEmpty { tracks }.random()
+        _startingDj.value = true
+        openerJob = viewModelScope.launch {
+            try {
+                val cue = if (live != null) controller.currentPosition else {
+                    LocalAudioAnalyzer(appContext).analyze(Uri.parse(opener.contentUri), opener.durationMs).cueMs
+                }
+                val idx = tracks.indexOf(opener)
+                if (live == null || _queue.value != tracks || controller.mediaItemCount != tracks.size) {
+                    _queue.value = tracks
+                    _currentIndex.value = idx
+                    _currentTrack.value = opener
+                    _durationMs.value = opener.durationMs
+                    _positionMs.value = cue
+                    syncQueueToControllerIfIdle(tracks, idx, cue, autoPlay = false)
+                }
+                val result = controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_DJ_START, Bundle.EMPTY), Bundle.EMPTY)
+                result.addListener({
+                    if (_startingDj.value) {
+                        _startingDj.value = false
+                        if (runCatching { result.get().resultCode }.getOrNull() == SessionResult.RESULT_SUCCESS) {
+                            controller.play()
+                        } else {
+                            DjBus.publish(DjState(failed = true))
+                        }
+                    }
+                }, ContextCompat.getMainExecutor(appContext))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _startingDj.value = false
+                DjBus.publish(DjState(failed = true))
+            }
+        }
+    }
+
+    fun stopDj() {
+        openerJob?.cancel()
+        _startingDj.value = false
+        mediaController?.sendCustomCommand(SessionCommand(PlaybackService.CMD_DJ_STOP, Bundle.EMPTY), Bundle.EMPTY)
+    }
+
+    fun nextDj() {
+        if (djState.value.active) {
+            mediaController?.sendCustomCommand(SessionCommand(PlaybackService.CMD_DJ_NEXT, Bundle.EMPTY), Bundle.EMPTY)
+        }
+    }
 
     private var sleepTimerJob: Job? = null
     private var lastSavedTickMs = 0L
@@ -243,6 +314,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val tracks = repository.allTracks.first()
             if (tracks.isNotEmpty() && !restoredInitialSession) {
                 restoredInitialSession = true
+                val controller = mediaController
+                if (djState.value.active && controller != null && controller.mediaItemCount > 0) {
+                    val byId = tracks.associateBy { it.id }
+                    _queue.value = (0 until controller.mediaItemCount).mapNotNull {
+                        byId[controller.getMediaItemAt(it).mediaId]
+                    }
+                    syncStateFromController(controller)
+                    return@launch
+                }
                 val target = tracks.firstOrNull { it.id == prefs.lastTrackId }
                     ?: tracks.firstOrNull { it.id == "studio_daylight" }
                     ?: tracks.first()
@@ -389,6 +469,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playTrack(track: Track, contextQueue: List<Track>? = null) {
+        if (_startingDj.value || djState.value.active) stopDj()
         val targetQueue = contextQueue?.takeIf { it.isNotEmpty() }
             ?: uiState.value.tracks.takeIf { it.isNotEmpty() }
             ?: listOf(track)
@@ -445,6 +526,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun nextTrack() {
+        if (djState.value.active) return nextDj()
         val controller = mediaController
         val q = _queue.value
         if (q.isEmpty()) return
@@ -876,11 +958,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     )
 }
 
+internal fun List<Track>.djPool(): List<Track> {
+    val tracks = distinctBy { it.contentUri }
+    return tracks.filterNot { it.isBuiltIn }.ifEmpty { tracks }
+}
+
 private fun Track.toMediaItem(): MediaItem {
     val metadata = MediaMetadata.Builder()
         .setTitle(title)
         .setArtist(artist)
         .setAlbumTitle(album)
+        .setExtras(Bundle().apply { putLong(DjSession.DURATION_KEY, durationMs) })
         .apply {
             artworkUri?.let { setArtworkUri(Uri.parse(it)) }
         }
