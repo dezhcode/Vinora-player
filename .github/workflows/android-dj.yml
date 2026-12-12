@@ -34,7 +34,7 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000
       - name: Assemble and verify DJ
         run: |
-          gradle --no-daemon --no-configuration-cache :app:assembleDebug :app:testDebugUnitTest --tests 'com.example.audio.dj.*' --tests 'com.example.CrossfadeAndTransportTest'
+          gradle --no-daemon --no-configuration-cache :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests 'com.example.audio.dj.*' --tests 'com.example.CrossfadeAndTransportTest'
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
           cp app/build/outputs/apk/debug/app-debug.apk Vinora-DJ-debug.apk
       - name: Test reports

@@ -1,5 +1,7 @@
 package com.example.audio.dj
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.PI
@@ -64,6 +66,29 @@ class MixPlannerTest {
             assertEquals(1f, fallback.rate, 0f)
             assertTrue(fallback.startMs in 1500..2000)
         }
+    }
+
+    @Test fun smallPhaseErrorsAreCorrectedWithoutRunawaySpeedChanges() {
+        assertEquals(1f, MixPlanner.correctedRate(1f, 6f), 0f)
+        assertTrue(MixPlanner.correctedRate(1f, -45f) < 1f)
+        assertTrue(MixPlanner.correctedRate(1f, 45f) > 1f)
+        assertEquals(1.07f, MixPlanner.correctedRate(1.068f, 95f), 0f)
+        assertEquals(1f, MixPlanner.correctedRate(1f, 300f), 0f)
+    }
+
+    @Test fun bassCutIsStereoAndBypassedOutsideMixes() {
+        val bass = BassTransfer()
+        val samples = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(1024) { samples.putShort(12000).putShort(-10000) }
+        samples.flip()
+        val original = samples.array().copyOf()
+        bass.process(samples, 44_100, 2)
+        assertArrayEquals(original, samples.array())
+        bass.cut = 0.78f
+        bass.process(samples, 44_100, 2)
+        assertEquals(0, samples.position())
+        assertTrue(samples.getShort(4092).toInt() in 2600..2700)
+        assertTrue(samples.getShort(4094).toInt() in -2300..-2150)
     }
 
     @Test fun boundedQuickBlendAndRanking() {

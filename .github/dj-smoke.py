@@ -33,6 +33,10 @@ def tap(label):
     raise RuntimeError('Missing control '+label)
 
 adb('install','-g','Vinora-DJ-debug.apk')
+adb('install','-g','app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk')
+tests=adb('shell', 'am', 'instrument', '-w', '-e', 'class','com.example.audio.dj.AutoDjPlaybackTest', package+'.test/androidx.test.runner.AndroidJUnitRunner')
+print(tests.decode(),flush=True)
+(output/'device-tests.txt').write_bytes(tests)
 adb('shell','am','start','-W','-n',package+'/com.example.MainActivity')
 try:
     time.sleep(12)
@@ -56,6 +60,7 @@ try:
     time.sleep(1)
     capture('stopped')
     assert any(n.get('content-desc') == 'Start mix' for n in ui().iter('node'))
+    assert b'OK (1 test)' in tests
 finally:
     capture('last')
     (output/'logcat.txt').write_bytes(adb('logcat','-d'))

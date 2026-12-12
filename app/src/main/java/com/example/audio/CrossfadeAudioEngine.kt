@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.ShuffleOrder
 import com.example.audio.dj.DjBus
 import com.example.audio.dj.DjSession
+import com.example.audio.dj.DjState
 import com.example.audio.dj.LocalAudioAnalyzer
 import com.example.audio.dj.MixPlanner
 import kotlin.math.abs
@@ -117,6 +118,16 @@ class CrossfadeAudioEngine(
         val remaining = duration - position
         if (isCrossfading) {
             val progress = djProgress(set)
+            val plan = set.transition
+            if (plan != null && plan.matched && position >= set.nextCorrectionMs && standbyDeck.isPlaying) {
+                val cue = set.next?.profile?.cueMs ?: 0L
+                val delta = (position - plan.startMs) * plan.rate - (standbyDeck.currentPosition - cue)
+                val rate = MixPlanner.correctedRate(plan.rate, delta)
+                if (abs(standbyDeck.playbackParameters.speed - rate) >= 0.002f) {
+                    standbyDeck.playbackParameters = PlaybackParameters(rate, 1f)
+                }
+                set.nextCorrectionMs = position + 600
+            }
             applyCurrentFadeGains(progress)
             DjBus.blend(progress)
             if (progress >= 1f || remaining <= 90L) finishCrossfade()
@@ -193,6 +204,7 @@ class CrossfadeAudioEngine(
         }
         return ExoPlayer.Builder(context, renderersFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
             .build()
     }
@@ -232,6 +244,8 @@ class CrossfadeAudioEngine(
     }
 
     private fun resetStandby() {
+        activeSpectrum.bassTransfer.cut = 0f
+        standbySpectrum.bassTransfer.cut = 0f
         val wasFading = isCrossfading
         isCrossfading = false
         preparedNextIndex = C.INDEX_UNSET
@@ -351,6 +365,7 @@ class CrossfadeAudioEngine(
         }
 
         preparedNextIndex = nextIdx
+        standbySpectrum.bassTransfer.cut = if (inDjMode) 0.78f else 0f
         standbySpectrum.publishToSpectrumBus = false
         standbyDeck.playWhenReady = false
         standbyDeck.volume = 0f
@@ -386,6 +401,14 @@ class CrossfadeAudioEngine(
             outgoingPeak = activeSpectrum.peakAmplitude.takeIf { it > 0.01f } ?: 0.85f,
             incomingPeak = standbySpectrum.peakAmplitude.takeIf { it > 0.01f } ?: 0.85f,
         )
+        if (inDjMode) {
+            val ramp = ((progress - 0.28f) / 0.44f).coerceIn(0f, 1f)
+            val transfer = ramp * ramp * (3f - 2f * ramp)
+            activeSpectrum.bassTransfer.cut = 0.78f * transfer
+            standbySpectrum.bassTransfer.cut = 0.78f * (1f - transfer)
+            activeSpectrum.publishToSpectrumBus = progress < 0.5f
+            standbySpectrum.publishToSpectrumBus = progress >= 0.5f
+        }
         activeDeck.volume = gains.outgoingVolume
         standbyDeck.volume = gains.incomingVolume
     }
@@ -398,6 +421,8 @@ class CrossfadeAudioEngine(
 
         val outgoing = activeDeck
         val incoming = standbyDeck
+        activeSpectrum.bassTransfer.cut = 0f
+        standbySpectrum.bassTransfer.cut = 0f
         val oldPosInfo = Player.PositionInfo(
             null,
             outgoing.currentMediaItemIndex,
@@ -507,12 +532,10 @@ class CrossfadeAudioEngine(
             }
             if (!isPlaying) {
                 SpectrumBus.decayToIdle()
-            } else if (isPlaying) {
+            } else {
                 startMonitorIfNeeded()
             }
-            if (!suppressDeckTransitionCallback) {
-                sessionListeners.forEach { it.onIsPlayingChanged(isPlaying) }
-            }
+            sessionListeners.forEach { it.onIsPlayingChanged(isPlaying) }
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -607,7 +630,7 @@ class CrossfadeAudioEngine(
             }
             val failedDj = inDjMode
             cancelCrossfadeAndRestoreActive()
-            if (failedDj) DjBus.publish(com.example.audio.dj.DjState(failed = true))
+            if (failedDj) DjBus.publish(DjState(failed = true))
             sessionListeners.forEach { it.onPlayerError(error) }
         }
 

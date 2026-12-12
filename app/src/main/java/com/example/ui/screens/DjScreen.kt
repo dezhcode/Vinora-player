@@ -146,7 +146,7 @@ fun DjScreen(
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { visual() }
                 Spacer(Modifier.height(if (compact) 8.dp else 20.dp))
                 controls(compact)
-                Spacer(Modifier.height(if (compact) 16.dp else (maxHeight * 0.07f).coerceAtMost(72.dp)))
+                Spacer(Modifier.height(if (compact) 16.dp else (this@BoxWithConstraints.maxHeight * 0.07f).coerceAtMost(72.dp)))
             }
         }
     }

@@ -64,6 +64,12 @@ internal object MixPlanner {
         return Transition(start, fade, rate, sync)
     }
 
+    /** Small, bounded phase correction for unequal audio sink start latency. Never seek mid-blend. */
+    fun correctedRate(rate: Float, driftMs: Float): Float {
+        if (abs(driftMs) < 15f || abs(driftMs) > 160f) return rate
+        return (rate + (driftMs / 2_500).coerceIn(-0.014f, 0.014f)).coerceIn(0.93f, 1.07f)
+    }
+
     /** Ease pitch-preserving tempo changes back to the original recording after handover. */
     fun relaxedRate(rate: Float, elapsedMediaMs: Long): Float {
         val t = (elapsedMediaMs / 12_000f).coerceIn(0f, 1f)

@@ -51,6 +51,7 @@ internal class DjSession(
     var skip = false
     var transition: Transition? = null
     var fadePosition = 0L
+    var nextCorrectionMs = 0L
     var restoreRate = 1f
     var restorePosition = 0L
     var pending = false
@@ -116,6 +117,7 @@ internal class DjSession(
 
     fun onBlend(index: Int, position: Long) {
         fadePosition = position
+        nextCorrectionMs = position + 400
         DjBus.publish(DjState(active = true, currentId = items[current].mediaId, incomingId = items[index].mediaId))
     }
 
