@@ -33,10 +33,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -246,22 +248,38 @@ fun TurntableDeck(
                     )
                 },
         ) {
-            Canvas(Modifier.fillMaxSize().graphicsLayer()) { drawRecordBase(palette, detailed) }
+            // Isolate the stationary material from the disc's frame clock. Cache a hardware
+            // layer for the expensive finish, and avoid that extra texture in low-power mode.
+            val base = if (detailed) Modifier.graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            } else Modifier
+            Canvas(Modifier.fillMaxSize().then(base)) { drawRecordBase(palette, detailed) }
             Canvas(Modifier.fillMaxSize()) {
                 drawRecordDials(palette, latestVolume, isPlaying, leftKnobScale, rightKnobScale)
             }
 
             val disc = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset(vinylTopLeftX, vinylTopLeftY).size(vinylBoxDp)
+            Image(
+                painter = painterResource(R.drawable.img_turntable_vinyl),
+                contentDescription = null, contentScale = ContentScale.FillBounds, modifier = disc,
+            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = disc.graphicsLayer { rotationZ = discAngleDeg },
             ) {
-                Image(
-                    painter = painterResource(R.drawable.img_turntable_vinyl),
-                    contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                Canvas(Modifier.fillMaxSize()) {
+                    val radius = size.minDimension * .48f
+                    repeat(if (detailed) 14 else 4) { i ->
+                        val r = radius * (.42f + .041f * i)
+                        drawArc(
+                            Color.White.copy(alpha = .11f), i * 137.5f, 17f + 7f * (i % 4),
+                            useCenter = false,
+                            topLeft = center - Offset(r, r),
+                            size = Size(2f * r, 2f * r),
+                            style = Stroke(radius * .003f),
+                        )
+                    }
+                }
                 Crossfade(
                     targetState = artwork,
                     modifier = Modifier.size(labelDiaDp).clip(CircleShape),

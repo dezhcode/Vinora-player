@@ -41,7 +41,7 @@ internal fun DrawScope.drawRecordBase(p: PlinthPalette, detailed: Boolean) = onD
     val face = Offset(57f, 52f)
     val bounds = Size(886f, 882f)
     val corner = CornerRadius(72f)
-    val axis = Offset(500f, 494f)
+    val axis = Offset(TurntableGeometrySpec.PLATTER_CX, TurntableGeometrySpec.PLATTER_CY) * 1000f
     val accent = p.accent
     val highlight = p.warmBrass
     val alloy = turnedMetal(axis, highlight)
@@ -49,10 +49,10 @@ internal fun DrawScope.drawRecordBase(p: PlinthPalette, detailed: Boolean) = onD
     val steps = if (detailed) 14 else 4
     repeat(steps) {
         val t = it.toFloat() / steps
-        val d = t * t * 46f
+        val d = t * t * 46f - 35f
         drawRoundRect(
             black.copy(alpha = (.72f - .59f * t) / steps), Offset(61f - d, 79f - d),
-            Size(880f + 2f * d, 872f + 2f * d), CornerRadius(72f + d),
+            Size(880f + 2f * d, 872f + 2f * d), CornerRadius(72f + d), style = Stroke(70f),
         )
     }
     drawRoundRect(
@@ -102,10 +102,17 @@ internal fun DrawScope.drawRecordBase(p: PlinthPalette, detailed: Boolean) = onD
     }
     // Recess, bright platter lip, strobe notches, rubber mat.
     val r = TurntableGeometrySpec.VINYL_RADIUS_RATIO * 1000f
-    drawCircle(Brush.radialGradient(
-        .88f to black.copy(alpha = .72f), .951f to black.copy(alpha = .42f),
-        1f to Color.Transparent, center = axis + Offset(4f, 10f), radius = r + 54f,
-    ), r + 54f, axis + Offset(4f, 10f))
+    // Fade to zero inside the shader, away from the outer geometry's antialiased edge.
+    val shadowCenter = axis + Offset(4f, 9f)
+    val shadowRadius = r + 61f
+    drawRect(
+        Brush.radialGradient(
+            0f to black.copy(alpha = .65f), .89f to black.copy(alpha = .65f),
+            .937f to black.copy(alpha = .39f), .985f to Color.Transparent, 1f to Color.Transparent,
+            center = shadowCenter, radius = shadowRadius,
+        ),
+        shadowCenter - Offset(shadowRadius, shadowRadius), Size(shadowRadius * 2f, shadowRadius * 2f),
+    )
     drawCircle(white.copy(alpha = .62f), r + 31f, axis + Offset(0f, 3f))
     drawCircle(Brush.verticalGradient(listOf(graphite, steel), 100f, 865f), r + 31f, axis)
     drawCircle(graphite, r + 26f, axis)
@@ -172,7 +179,7 @@ internal fun DrawScope.drawRecordDials(
     drawCircle(if (playing) lerp(p.warmBrass, white, .6f) else Color(0xFF555963), 5f, led)
 }
 
-/** Lighting is fixed in the room while the texture and printed sleeve turn underneath. */
+/** Lighting is fixed in the room while the groove glints and printed sleeve turn underneath. */
 internal fun DrawScope.drawDiscFinish(p: PlinthPalette) {
     val c = center
     val r = size.minDimension * TurntableGeometrySpec.VINYL_RADIUS_RATIO / TurntableGeometrySpec.VINYL_ASSET_BOX_RATIO

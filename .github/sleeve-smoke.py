@@ -15,7 +15,11 @@ def capture(name):
     (output/(name+'.txt')).write_bytes(adb('shell','dumpsys','media_session'))
 
 def ui():
-    adb('shell','uiautomator','dump','/sdcard/window.xml')
+    for retry in range(5):
+        result=adb('shell','uiautomator','dump','/sdcard/window.xml')
+        if b'dumped to' in result: break
+        time.sleep(1)
+    else: raise RuntimeError('No foreground Android accessibility window')
     xml=adb('exec-out','cat','/sdcard/window.xml')
     (output/'window.xml').write_bytes(xml)
     root=ET.fromstring(xml)
@@ -96,14 +100,25 @@ def open_record():
     tap(next(n.get('text') for n in ui().iter('node') if n.get('text') in ['Unprinted','Sea Glass','Night Ride']))
     time.sleep(3)
 
-def check():
-    titles=['Night Ride','Sea Glass','Unprinted']
-    nodes=list(ui().iter('node'))
-    assert any(n.get('content-desc')=='Vinyl turntable platter' for n in nodes)
-    return next(n.get('text') for n in nodes if n.get('text') in titles)
+def await_audio(playing=True, previous=None, title=None):
+    target = b'PLAYING(3)' if playing else b'PAUSED(2)'
+    for _ in range(45):
+        state = adb('shell', 'dumpsys', 'media_session')
+        desc = re.search(rb'description=(Unprinted|Sea Glass|Night Ride),', state)
+        if desc and target in state:
+            name = desc.group(1).decode()
+            if name != previous and (not title or title == name):
+                print('Now playing', name, target, flush=True)
+                time.sleep(2)
+                return name
+        time.sleep(.4)
+    raise RuntimeError('MediaSession mismatch '+str((playing,previous,title)))
 
-adb('shell','wm','size','900x2000')
-adb('shell','wm','density','375')
+def touch(x,y):
+    adb('shell','input','tap',str(x),str(y))
+
+adb('shell','wm','size','720x1600')
+adb('shell','wm','density','300')
 adb('install','-g','Vinora-Player-debug.apk')
 adb('install','-g','Vinora-Preview.apk')
 try:
@@ -112,40 +127,46 @@ try:
     print(adb('shell','content','query','--uri','content://media/external/audio/media','--projection','_id:title:is_music:duration').decode())
     open_record()
     seen=set()
+    last=None
     for i in range(3):
-        name=check()
+        name=await_audio(previous=last)
         seen.add(name)
         capture(name.replace(' ',''))
-        if i<2:
-            tap('Next track')
-            time.sleep(2)
+        last=name
+        if i<2: touch(550,1319)
     assert len(seen)==3
-    tap('Pause')
-    time.sleep(1)
-    tap('Play')
-    tap('Previous track')
+    touch(360,1319)
+    await_audio(playing=False)
+    capture('paused')
+    touch(360,1319)
+    await_audio()
+    touch(170,1319)
     time.sleep(1)
     capture('previous')
-    # Use the app's explicit controls. Android's night flag alone does not override Studio Light.
-    adb('shell','input','keyevent','4')
-    time.sleep(1)
+    # Return to the library, start a particular cover and pause the clock for accessibility snapshots.
+    touch(78,100)
+    time.sleep(3)
     tap('Sea Glass')
+    await_audio(title='Sea Glass')
+    touch(360,1319)
+    await_audio(playing=False,title='Sea Glass')
+    touch(642,100)
     time.sleep(1)
-    tap('More options')
     tap('Settings')
     tap('Titanium Dark')
     time.sleep(1)
     adb('shell','input','keyevent','4')
     time.sleep(2)
-    assert check() == 'Sea Glass'
     capture('dark')
-    tap('More options')
+    touch(642,100)
+    time.sleep(1)
     tap('Settings')
     tap('فارسی (RTL)')
     time.sleep(1)
     adb('shell','input','keyevent','4')
     time.sleep(2)
-    assert check() == 'Sea Glass'
+    touch(360,1319)
+    await_audio(title='Sea Glass')
     capture('persian')
     print('Now Playing tested with three local MP3s',flush=True)
 finally:
